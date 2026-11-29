@@ -2,7 +2,9 @@ import { EventEmitter } from 'node:events';
 import {
   type AirportDetail,
   type AirportEntry,
+  AirportEntrySchema,
   type AirportInfo,
+  type AirportSize,
   type AirportSummary,
   type AirportTower,
   fieldElevationEllipsoidM,
@@ -11,7 +13,7 @@ import {
   type Runway,
 } from '@towercab/shared';
 import { geoidUndulationM } from './geoid';
-import type { AirportRecord } from './ourairports';
+import type { AirportLookupResult, AirportRecord, CatalogFilter } from './ourairports';
 import { findTower } from './overpass';
 import { timeZoneAt } from './timeZone';
 
@@ -33,6 +35,16 @@ export function defaultLinks(icao: string, country?: string | null): AirportInfo
   };
 }
 
+const SIZES: Record<string, AirportSize> = {
+  large_airport: 'large',
+  medium_airport: 'medium',
+  small_airport: 'small',
+};
+
+function sizeOf(record: AirportRecord | undefined): AirportSize | null {
+  return (record && SIZES[record.type]) ?? null;
+}
+
 /**
  * Merges what the config says about an airport with what OurAirports and OSM know. Config always wins.
  * Returns null when there is no position for the airport from either source.
@@ -43,6 +55,7 @@ export function buildAirportInfo(
   runways: Runway[],
   layout: LayoutCollection | null,
   geoid: (lat: number, lon: number) => number = geoidUndulationM,
+  featured = true,
 ): AirportInfo | null {
   const lat = entry.lat ?? record?.lat;
   const lon = entry.lon ?? record?.lon;
@@ -70,6 +83,10 @@ export function buildAirportInfo(
     elevationFt,
     defaultView: entry.defaultView,
     available: true,
+    featured,
+    iata: record?.iata ?? null,
+    region: record?.region ?? null,
+    size: sizeOf(record),
     geoidUndulationM: Math.round(undulation * 100) / 100,
     elevationEllipsoidM: Math.round(fieldElevationEllipsoidM(elevationFt, undulation) * 100) / 100,
     timezone: entry.timezone ?? timeZoneAt(lat, lon),
@@ -88,12 +105,20 @@ export function buildAirportInfo(
 }
 
 export interface AirportLookup {
-  lookup(icaos: string[]): Promise<{ airports: Map<string, AirportRecord>; runways: Map<string, Runway[]> }>;
+  lookup(icaos: string[], catalog?: CatalogFilter): Promise<AirportLookupResult>;
 }
 
 export interface LayoutSource {
   get(icao: string): Promise<LayoutCollection | null>;
+  /** The layout if it is in memory; never reads the disk or asks Overpass. */
+  peek(icao: string): LayoutCollection | null;
   onUpdate(listener: (icao: string, layout: LayoutCollection) => void): void;
+}
+
+/** The catalog as the airport service needs it. Off while `countries` is empty. */
+export interface CatalogSettings extends CatalogFilter {
+  radiusNm: number;
+  ceilingFtAgl: number;
 }
 
 export interface AirportServiceEvents {
@@ -101,12 +126,19 @@ export interface AirportServiceEvents {
   change: [];
 }
 
-/** The server's view of the configured airports. */
+/**
+ * The server's view of its airports: those listed in the config file, and those the catalog adds. Listed
+ * airports come first, in the order of the file, then the catalog's in the order of OurAirports' file.
+ */
 export class AirportService extends EventEmitter<AirportServiceEvents> {
-  private entries: AirportEntry[] = [];
+  private entries = new Map<string, AirportEntry>();
+  private featured = new Set<string>();
   private infos = new Map<string, AirportInfo>();
+  /** The layout each airport was built with, so that `detail` knows when a newer one has to be taken in. */
+  private builtWith = new Map<string, LayoutCollection | null>();
   private records = new Map<string, AirportRecord>();
   private runways = new Map<string, Runway[]>();
+  private summaries: AirportSummary[] | null = null;
   private loading: Promise<void> = Promise.resolve();
 
   constructor(
@@ -121,22 +153,42 @@ export class AirportService extends EventEmitter<AirportServiceEvents> {
     });
   }
 
-  /** Loads (or reloads) reference data for the configured airports. Safe to call again after a config change. */
-  load(entries: AirportEntry[]): Promise<void> {
+  /**
+   * Loads (or reloads) reference data for the listed airports and the catalog. Safe to call again after a
+   * config change.
+   */
+  load(entries: AirportEntry[], catalog?: CatalogSettings): Promise<void> {
     this.loading = this.loading.then(async () => {
-      this.entries = entries;
-      const found = await this.reference.lookup(entries.map((e) => e.icao));
+      const on = catalog && catalog.countries.length > 0 ? catalog : undefined;
+      const found = await this.reference.lookup(
+        entries.map((e) => e.icao),
+        on,
+      );
+      const all = new Map<string, AirportEntry>();
+      for (const entry of entries) all.set(entry.icao, entry);
+      if (on) {
+        for (const icao of found.catalog) {
+          if (all.has(icao)) continue;
+          all.set(
+            icao,
+            AirportEntrySchema.parse({ icao, radiusNm: on.radiusNm, ceilingFtAgl: on.ceilingFtAgl }),
+          );
+        }
+      }
+      this.entries = all;
+      this.featured = new Set(entries.map((e) => e.icao));
       this.records = found.airports;
       this.runways = found.runways;
-      const next = new Map<string, AirportInfo>();
-      for (const entry of entries) {
-        const info = buildAirportInfo(
-          entry,
-          this.records.get(entry.icao),
-          this.runways.get(entry.icao) ?? [],
-          await this.layouts.get(entry.icao),
-        );
-        if (info) next.set(entry.icao, info);
+      const infos = new Map<string, AirportInfo>();
+      const builtWith = new Map<string, LayoutCollection | null>();
+      for (const entry of all.values()) {
+        const featured = this.featured.has(entry.icao);
+        // A listed airport's layout is read at once, and asked for when there is none. The catalog's are
+        // left until someone opens the airport: the public Overpass server is not to be asked for hundreds.
+        const layout = featured ? await this.layouts.get(entry.icao) : this.layouts.peek(entry.icao);
+        const info = this.build(entry, layout);
+        builtWith.set(entry.icao, layout);
+        if (info) infos.set(entry.icao, info);
         else {
           this.log?.warn(
             { icao: entry.icao },
@@ -144,18 +196,47 @@ export class AirportService extends EventEmitter<AirportServiceEvents> {
           );
         }
       }
-      this.infos = next;
+      this.infos = infos;
+      this.builtWith = builtWith;
+      this.summaries = null;
       this.emit('change');
     });
     return this.loading;
   }
 
+  /** Every airport, listed ones first. The same array until something changes. */
   list(): AirportSummary[] {
-    return this.entries.map((entry) => {
+    this.summaries ??= [...this.entries.values()].map((entry): AirportSummary => {
       const info = this.infos.get(entry.icao);
       if (info) {
-        const { icao, name, city, lat, lon, elevationFt, defaultView, available } = info;
-        return { icao, name, city, lat, lon, elevationFt, defaultView, available };
+        const {
+          icao,
+          name,
+          city,
+          lat,
+          lon,
+          elevationFt,
+          defaultView,
+          available,
+          featured,
+          iata,
+          region,
+          size,
+        } = info;
+        return {
+          icao,
+          name,
+          city,
+          lat,
+          lon,
+          elevationFt,
+          defaultView,
+          available,
+          featured,
+          iata,
+          region,
+          size,
+        };
       }
       return {
         icao: entry.icao,
@@ -166,22 +247,42 @@ export class AirportService extends EventEmitter<AirportServiceEvents> {
         elevationFt: entry.elevationFt ?? 0,
         defaultView: entry.defaultView,
         available: false,
+        featured: this.featured.has(entry.icao),
+        iata: null,
+        region: null,
+        size: null,
       };
     });
+    return this.summaries;
   }
 
   get(icao: string): AirportInfo | undefined {
     return this.infos.get(icao);
   }
 
-  isConfigured(icao: string): boolean {
-    return this.entries.some((e) => e.icao === icao);
+  /** Listed in the config file or added by the catalog. */
+  has(icao: string): boolean {
+    return this.entries.has(icao);
+  }
+
+  /** Listed in the config file. */
+  isFeatured(icao: string): boolean {
+    return this.featured.has(icao);
+  }
+
+  /** How many airports the catalog adds to the listed ones. */
+  get catalogSize(): number {
+    return this.entries.size - this.featured.size;
   }
 
   async detail(icao: string): Promise<AirportDetail | undefined> {
+    if (!this.infos.has(icao)) return undefined;
+    const found = await this.layouts.get(icao);
+    // A catalog airport was built without its layout. Once there is one (from the disk, or a later fetch),
+    // the airport is built again, as the layout can carry the tower position.
+    if (found !== (this.builtWith.get(icao) ?? null)) await this.rebuild(icao);
     const info = this.infos.get(icao);
     if (!info) return undefined;
-    const found = await this.layouts.get(icao);
     const layout = found && found.features.length > 0 ? found : null;
     return {
       ...info,
@@ -191,15 +292,24 @@ export class AirportService extends EventEmitter<AirportServiceEvents> {
     };
   }
 
-  private async rebuild(icao: string): Promise<void> {
-    const entry = this.entries.find((e) => e.icao === icao);
-    if (!entry) return;
-    const info = buildAirportInfo(
+  private build(entry: AirportEntry, layout: LayoutCollection | null): AirportInfo | null {
+    return buildAirportInfo(
       entry,
-      this.records.get(icao),
-      this.runways.get(icao) ?? [],
-      await this.layouts.get(icao),
+      this.records.get(entry.icao),
+      this.runways.get(entry.icao) ?? [],
+      layout,
+      geoidUndulationM,
+      this.featured.has(entry.icao),
     );
+  }
+
+  private async rebuild(icao: string): Promise<void> {
+    const entry = this.entries.get(icao);
+    if (!entry) return;
+    const layout = await this.layouts.get(icao);
+    const info = this.build(entry, layout);
+    this.builtWith.set(icao, layout);
     if (info) this.infos.set(icao, info);
+    this.summaries = null;
   }
 }

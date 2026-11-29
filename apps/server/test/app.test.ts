@@ -2,14 +2,21 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AirportDetail, CamerasResponse, ClientConfig, ServerMessage } from '@towercab/shared';
+import type {
+  AirportDetail,
+  AirportSummary,
+  CamerasResponse,
+  ClientConfig,
+  ServerMessage,
+} from '@towercab/shared';
 import { ServerMessageSchema } from '@towercab/shared';
 import type { FastifyInstance } from 'fastify';
 import pino from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { readEnv } from '../src/config/env';
-import { ConfigStore } from '../src/config/loader';
+import { ConfigStore, parseConfig } from '../src/config/loader';
+import { overpassToLayout } from '../src/reference/overpass';
 import { createServices, type Services } from '../src/services';
 import { type FakeFetch, fakeFetch, upstreamRoutes } from './helpers';
 
@@ -35,13 +42,13 @@ describe('server', () => {
   let services: Services;
   let fetchImpl: FakeFetch;
 
-  const start = async (envExtra: Record<string, string> = {}) => {
+  const start = async (envExtra: Record<string, string> = {}, configText = CONFIG) => {
     const webDist = join(dir, 'web');
     await mkdir(join(webDist, 'assets'), { recursive: true });
     await writeFile(join(webDist, 'index.html'), '<!doctype html><title>TowerCab</title>');
     await writeFile(join(webDist, 'assets', 'app.js'), 'console.log(1)');
     await mkdir(join(dir, 'config'), { recursive: true });
-    await writeFile(join(dir, 'config', 'config.yaml'), CONFIG);
+    await writeFile(join(dir, 'config', 'config.yaml'), configText);
 
     const env = readEnv({
       CONFIG_DIR: join(dir, 'config'),
@@ -144,6 +151,10 @@ describe('server', () => {
           elevationFt: 606,
           defaultView: 'tower',
           available: true,
+          featured: true,
+          iata: 'LAF',
+          region: 'IN',
+          size: 'medium',
         },
         {
           icao: 'KIND',
@@ -154,8 +165,117 @@ describe('server', () => {
           elevationFt: 797,
           defaultView: 'overhead',
           available: true,
+          featured: true,
+          iata: 'IND',
+          region: 'IN',
+          size: 'large',
         },
       ]);
+      expect((await app.inject({ method: 'GET', url: '/healthz' })).json()).toMatchObject({
+        airports: ['KLAF', 'KIND'],
+        catalogAirports: 0,
+      });
+    });
+
+    describe('catalog', () => {
+      const WITH_CATALOG = `${CONFIG}catalog:\n  countries: [us]\n`;
+      const overpassAsked = (icao: string) =>
+        fetchImpl.calls.filter((c) => c.url.includes('overpass') && String(c.init?.body).includes(icao));
+
+      it('adds the large and medium airports of the country after the listed ones', async () => {
+        await start({}, WITH_CATALOG);
+        const list = (await app.inject({ method: 'GET', url: '/api/airports' })).json() as AirportSummary[];
+        // The fixture has KIND, KLAF and KORD, and a heliport the catalog leaves out.
+        expect(list.map((a) => [a.icao, a.featured])).toEqual([
+          ['KLAF', true],
+          ['KIND', true],
+          ['KORD', false],
+        ]);
+        expect(list[2]).toMatchObject({
+          name: "Chicago O'Hare International Airport",
+          city: 'Chicago',
+          iata: 'ORD',
+          region: 'IL',
+          size: 'large',
+          available: true,
+          defaultView: 'overhead',
+        });
+        expect((await app.inject({ method: 'GET', url: '/healthz' })).json()).toMatchObject({
+          airports: ['KLAF', 'KIND'],
+          catalogAirports: 1,
+        });
+      });
+
+      it("gives a catalog airport the catalog's range, and its layout only once someone opens it", async () => {
+        await start({}, WITH_CATALOG);
+        // The listed airports' layouts are asked for at start, as before; KORD's is not.
+        await expect.poll(() => overpassAsked('KIND').length).toBeGreaterThan(0);
+        expect(overpassAsked('KORD')).toHaveLength(0);
+
+        const res = await app.inject({ method: 'GET', url: '/api/airports/KORD' });
+        expect(res.statusCode).toBe(200);
+        const detail = res.json() as AirportDetail;
+        expect(detail).toMatchObject({ icao: 'KORD', radiusNm: 25, ceilingFtAgl: 18000, featured: false });
+        expect(detail.runways.length).toBeGreaterThan(0);
+        expect(detail.links.liveatc).toBe('https://www.liveatc.net/search/?icao=KORD');
+        await expect.poll(() => overpassAsked('KORD').length).toBe(1);
+        // No cameras, but no error either.
+        const cameras = await app.inject({ method: 'GET', url: '/api/cameras/KORD' });
+        expect(cameras.statusCode).toBe(200);
+      });
+
+      it('takes in a layout saved on an earlier visit, with the tower it shows, when the airport is opened', async () => {
+        const saved = overpassToLayout(
+          {
+            elements: [
+              { type: 'node', id: 1, lat: 41.9785, lon: -87.9045, tags: { aeroway: 'tower', height: '80' } },
+            ],
+          },
+          Date.now(),
+        );
+        await mkdir(join(dir, 'data', 'osm'), { recursive: true });
+        await writeFile(join(dir, 'data', 'osm', 'KORD.geojson'), JSON.stringify(saved));
+        await start({}, WITH_CATALOG);
+        // Not read at start.
+        expect(services.airports.get('KORD')?.tower).toBeNull();
+        const detail = (
+          await app.inject({ method: 'GET', url: '/api/airports/KORD' })
+        ).json() as AirportDetail;
+        expect(detail.tower).toMatchObject({ lat: 41.9785, lon: -87.9045, source: 'osm', approximate: true });
+        expect(detail.sources.layout).toBe('osm');
+        // A week-old copy would be fetched again; this one is fresh.
+        expect(overpassAsked('KORD')).toHaveLength(0);
+      });
+
+      it('can be watched live like a listed airport', async () => {
+        await start({}, WITH_CATALOG);
+        await app.listen({ host: '127.0.0.1', port: 0 });
+        const { port } = app.server.address() as AddressInfo;
+        const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+        const snapshot = await new Promise<ServerMessage>((resolve) => {
+          socket.addEventListener('open', () =>
+            socket.send(JSON.stringify({ type: 'subscribe', icao: 'KORD' })),
+          );
+          socket.addEventListener('message', (event) => {
+            const message = JSON.parse(String(event.data)) as ServerMessage;
+            if (message.type === 'snapshot' || message.type === 'error') resolve(message);
+          });
+        });
+        expect(snapshot).toMatchObject({ type: 'snapshot', icao: 'KORD' });
+        await expect
+          .poll(() =>
+            fetchImpl.calls.some((c) => c.url.includes('adsb.fi/api/v3/lat/41.9786/lon/-87.9048/dist/25')),
+          )
+          .toBe(true);
+        socket.close();
+      });
+
+      it('is off without countries, and an empty airport list is then refused', async () => {
+        await start();
+        expect((await app.inject({ method: 'GET', url: '/api/airports/KORD' })).statusCode).toBe(404);
+        expect(() => parseConfig('airports: []\n')).toThrow(/at least one airport/);
+        expect(parseConfig('airports: []\ncatalog: { countries: [US] }\n').airports).toEqual([]);
+      });
     });
 
     it('returns the merged airport: config, runways, geoid offset and links', async () => {

@@ -266,12 +266,18 @@ export interface LayoutStoreOptions {
   sleep?: (ms: number) => Promise<void>;
   /** Waits between attempts when the server is busy. */
   retryDelaysMs?: number[];
+  /** Layouts kept in memory, the most recently used ones; the others are read from the disk again. */
+  maxInMemory?: number;
   log?: { info(obj: object, msg: string): void; warn(obj: object, msg: string): void };
 }
+
+/** A big airport's layout is a few hundred kilobytes; this many is a few tens of megabytes at most. */
+const MAX_IN_MEMORY = 64;
 
 /** Keeps one GeoJSON layout per airport in `/data/osm/{icao}.geojson`, refreshed weekly. */
 export class LayoutStore {
   private readonly dir: string;
+  /** In order of use, the least recently used first. */
   private readonly memory = new Map<string, LayoutCollection>();
   private readonly attemptedAt = new Map<string, number>();
   private readonly now: () => number;
@@ -297,12 +303,25 @@ export class LayoutStore {
    */
   async get(icao: string): Promise<LayoutCollection | null> {
     let layout = this.memory.get(icao) ?? null;
-    if (!layout) {
-      layout = await this.readDisk(icao);
-      if (layout) this.memory.set(icao, layout);
-    }
+    if (!layout) layout = await this.readDisk(icao);
+    if (layout) this.remember(icao, layout);
     if (!layout || this.now() - layout.fetchedAt > WEEK_MS) this.refreshSoon(icao);
     return layout;
+  }
+
+  /** The layout if it is in memory. Reads nothing and asks for nothing. */
+  peek(icao: string): LayoutCollection | null {
+    return this.memory.get(icao) ?? null;
+  }
+
+  private remember(icao: string, layout: LayoutCollection): void {
+    this.memory.delete(icao);
+    this.memory.set(icao, layout);
+    const max = this.options.maxInMemory ?? MAX_IN_MEMORY;
+    for (const oldest of this.memory.keys()) {
+      if (this.memory.size <= max) break;
+      this.memory.delete(oldest);
+    }
   }
 
   /** Fetches now, through the queue. Resolves with the new layout, or null when every attempt failed. */
@@ -325,7 +344,7 @@ export class LayoutStore {
     for (let attempt = 0; ; attempt += 1) {
       try {
         const layout = await this.fetchOnce(icao);
-        this.memory.set(icao, layout);
+        this.remember(icao, layout);
         await mkdir(this.dir, { recursive: true });
         const target = join(this.dir, `${icao}.geojson`);
         await writeFile(`${target}.tmp`, JSON.stringify(layout));

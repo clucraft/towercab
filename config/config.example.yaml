@@ -30,6 +30,16 @@ airports:
     tower: { lat: 39.708667, lon: -86.304458, heightM: 95, approximate: true }
     defaultView: overhead
 
+# Every airport of a country, without listing each one: the large and medium airports OurAirports knows
+# (917 in the United States in November 2026). They are found with the search on the home page and in the top
+# bar; the airports above stay listed first, with their own settings. docs/ADDING_AN_AIRPORT.md says what an
+# airport from the catalog has and lacks.
+# catalog:
+#   countries: [US]                         # ISO codes. Left out or empty: only the airports above
+#   types: [large_airport, medium_airport]  # small_airport would add about 15,000 strips in the US
+#   radiusNm: 25                            # range and ceiling of the airports the catalog adds
+#   ceilingFtAgl: 18000
+
 # ADS-B sources. Lower priority number = preferred. Any combination can be enabled.
 # Limits were checked against each service in November 2026; see docs/DECISIONS.md.
 providers:

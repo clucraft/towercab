@@ -120,6 +120,120 @@ button.link:hover {
   letter-spacing: 0.05em;
 }
 
+/* With a search, the page starts near the top, so the box stays put while the results change. */
+.placeholder.home {
+  place-content: start center;
+  padding-top: max(2rem, 12vh);
+}
+
+.home .airport-list {
+  width: min(40rem, calc(100vw - 2rem));
+}
+
+.airport-search {
+  display: grid;
+  gap: 0.4rem;
+  margin-top: 1rem;
+}
+
+.airport-search input {
+  width: min(40rem, calc(100vw - 2rem));
+  height: 2.6rem;
+  padding: 0 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+}
+
+.airport-search input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.airport-search p {
+  min-height: 1.2em;
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+/* ---- airport switcher in the top bar ---- */
+
+.airport-picker input {
+  width: 17rem;
+  height: 1.9rem;
+  padding: 0 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  text-overflow: ellipsis;
+}
+
+.airport-picker input:hover {
+  border-color: var(--muted);
+}
+
+.airport-picker input[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+
+.airport-options {
+  position: fixed;
+  z-index: 100;
+  max-width: calc(100vw - 1rem);
+  max-height: min(24rem, 70vh);
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 0.6rem 1.6rem rgb(0 0 0 / 45%);
+}
+
+.airport-options [role="listbox"] {
+  padding: 0.25rem;
+}
+
+.airport-options [role="listbox"]:empty {
+  display: none;
+}
+
+.airport-options [role="option"] {
+  display: grid;
+  grid-template-columns: 3.4rem 1fr;
+  column-gap: 0.6rem;
+  padding: 0.4rem 0.55rem;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.airport-options [role="option"] .muted {
+  grid-column: 2;
+  font-size: 0.85em;
+}
+
+.airport-options [role="option"].active {
+  background: var(--panel-2);
+}
+
+.airport-options [role="option"][aria-disabled="true"] {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.airport-options strong {
+  color: var(--accent);
+  letter-spacing: 0.05em;
+}
+
+.airport-options p {
+  margin: 0;
+  padding: 0.6rem 0.8rem;
+}
+
 .airport-links {
   display: flex;
   gap: 1rem;
@@ -1144,6 +1258,10 @@ dl.facts dd {
 
   .topbar select {
     max-width: 9rem;
+  }
+
+  .airport-picker input {
+    width: 9rem;
   }
 
   /* The bar scrolls sideways; the panel button stays in reach at its right edge. */

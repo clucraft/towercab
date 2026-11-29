@@ -169,7 +169,7 @@ export class WsHub {
 
   private subscribe(client: Client, icao: string): void {
     const { airports, live } = this.deps;
-    if (!airports.isConfigured(icao)) {
+    if (!airports.has(icao)) {
       this.sendError(client, 'unknown_airport', `${icao} is not a configured airport`);
       return;
     }
@@ -267,7 +267,7 @@ export class WsHub {
   /** An airport that is no longer configured loses its subscribers. */
   private onAirportsChange = (): void => {
     for (const [icao, room] of this.rooms) {
-      if (this.deps.airports.isConfigured(icao)) continue;
+      if (this.deps.airports.has(icao)) continue;
       for (const client of [...room.clients]) {
         this.sendError(client, 'unknown_airport', `${icao} is no longer configured`);
         this.leave(client);

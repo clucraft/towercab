@@ -29,6 +29,9 @@ export interface AirportTower extends Tower {
   source: 'config' | 'osm';
 }
 
+/** How OurAirports classes an airport. */
+export type AirportSize = 'large' | 'medium' | 'small';
+
 /** One row of `/api/airports`. */
 export interface AirportSummary {
   icao: string;
@@ -40,6 +43,14 @@ export interface AirportSummary {
   defaultView: string;
   /** False when reference data could not be loaded and the airport cannot be shown yet. */
   available: boolean;
+  /** Listed in the config file, rather than added by the catalog: shown on the home page without a search. */
+  featured: boolean;
+  /** IATA code, e.g. `ORD`, where there is one. */
+  iata: string | null;
+  /** State or province within the country, e.g. `IN`. */
+  region: string | null;
+  /** Null for an airport that is not in OurAirports. */
+  size: AirportSize | null;
 }
 
 /** Everything the browser needs to draw an airport, from `/api/airports/:icao`. */

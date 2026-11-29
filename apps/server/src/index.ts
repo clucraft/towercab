@@ -48,7 +48,11 @@ async function main(): Promise<void> {
   logger.info(
     {
       version: env.version,
-      airports: services.airports.list().map((a) => `${a.icao}${a.available ? '' : ' (no data)'}`),
+      airports: services.airports
+        .list()
+        .filter((a) => a.featured)
+        .map((a) => `${a.icao}${a.available ? '' : ' (no data)'}`),
+      catalogAirports: services.airports.catalogSize,
       sources: services.providers
         .list()
         .filter((p) => p.enabled)

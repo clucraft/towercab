@@ -47,6 +47,7 @@ export async function buildApp(services: Services): Promise<FastifyInstance> {
     version: env.version,
     uptimeS: Math.round((Date.now() - startedAt) / 1000),
     airports: config.current.airports.map((a) => a.icao),
+    catalogAirports: services.airports.catalogSize,
   }));
 
   registerApiRoutes(app, services);

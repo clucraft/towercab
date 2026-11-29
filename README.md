@@ -16,6 +16,7 @@ Live aircraft around an airport in a 3D scene, like the view from the tower cab,
 - Details of the aircraft you select, with a photo of it, or a picture of its type when nobody has taken one.
 - Live cameras you add yourself, beside the scene or laid over it with the aircraft labels on top.
 - A radio in the side panel for the tower frequency from an airband receiver of your own.
+- The airports you list, and, if you like, every large and medium airport of a country, found with a search.
 - One container. The server fetches the traffic once per airport and shares it with every browser; when
   nobody is watching, it stops asking.
 
@@ -77,6 +78,7 @@ Edits are picked up while the server runs, and an edit that does not validate is
 | ----------- | ----------------------------------------------------------------------------------------------------------- |
 | `airports`  | The airports, with how far out and how high to show traffic. [Adding an airport](docs/ADDING_AN_AIRPORT.md) |
 |             | Each with its radio stations, if any. [The radio](docs/RADIO.md)                                            |
+| `catalog`   | Every large and medium airport of a country, found with a search. Off at first. [The catalog][catalog]      |
 | `providers` | Which traffic sources to use and in what order. [Data sources](#data-sources)                               |
 | `polling`   | How often to ask while someone is watching, and when to stop                                                |
 | `cameras`   | Your cameras. Empty at first. [Adding a camera](docs/ADDING_A_CAMERA.md)                                    |
@@ -85,6 +87,8 @@ Edits are picked up while the server runs, and an edit that does not validate is
 | `discovery` | Camera search on the admin page                                                                             |
 | `client`    | How far behind real time browsers draw (2.5 s by default)                                                   |
 | `photos`    | Aircraft photos from planespotters.net and pictures of aircraft types from Wikimedia Commons, on or off     |
+
+[catalog]: docs/ADDING_AN_AIRPORT.md#every-airport-of-a-country
 
 ### Environment variables
 
@@ -145,7 +149,8 @@ tested against the server directly.
 
 ## Using it
 
-`/` lists the configured airports; `/KLAF` opens one.
+`/` lists the configured airports, with a search when there are many; `/KLAF` opens one. The switcher in the top
+bar searches them too: click it and type a code, a name or a city.
 
 | Key      | Does                                           |
 | -------- | ---------------------------------------------- |

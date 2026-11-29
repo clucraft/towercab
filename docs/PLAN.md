@@ -157,6 +157,7 @@ towercab/
       turns at adsb.fi (D-084), taxiing aircraft are held, not faded (D-085)
 - [x] A radio in the side panel for stations you configure, such as your own airband receiver; LiveATC linked, not
       played (D-086, `RADIO.md`); LiveATC's feeds, with their permission, fed to the player as they arrive (D-087)
+- [x] Every large and medium airport of a country, found with a search on the home page and in the top bar (D-088)
 
 ### Not verified, for want of hardware, accounts or keys
 

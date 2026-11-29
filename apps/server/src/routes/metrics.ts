@@ -24,7 +24,11 @@ export function renderMetrics(services: Services): string {
     }
   };
 
-  const counts = services.live.counts();
+  // The catalog can add hundreds of airports; one that nobody is watching and that is not listed in the
+  // config file has nothing to report.
+  const counts = services.live
+    .counts()
+    .filter((c) => c.state !== 'paused' || c.viewers > 0 || services.airports.isFeatured(c.icao));
   const providers = services.providers.list();
   const now = Date.now();
 

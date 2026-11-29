@@ -863,3 +863,38 @@ Where there are no Media Source Extensions (older iPhones) or a stream's server 
 the address itself as before. A stream that ends is played out before the radio says it stopped.
 
 All 17 tower feeds configured for the eight airports answered with audio on 2026-11-25.
+
+### D-088 Every airport of a country, found with a search (Addition)
+
+Asked for on 2026-11-28: every airport in the US, with a search or a drop-down instead of the list, for the 917 large
+and medium ones to begin with. OurAirports' file, which the server already downloads for the listed airports, has
+them: on 2026-11-24 the United States had 95 large, 822 medium and 15,214 small airports, besides heliports, seaplane
+bases and closed fields. `catalog: { countries: [US] }` makes the large and medium ones available; `types` can add
+`small_airport`. It is off unless countries are named, so other installations do not change.
+
+A catalog airport goes by its ICAO code, else its GPS code, else OurAirports' ident, as the data services and the
+weather reports use the ICAO code; all 917 have one that fits the config's three or four letters or digits, and four
+differ from the ident (Palm Beach, renamed in 2026, is KDJT and filed as KPBI). A listed airport is the same airport
+with its own settings, matched by code or by OurAirports' ident, and the catalog does not add it a second time. The
+catalog's airports get `radiusNm` 25 and `ceilingFtAgl` 18,000 by default, what Jupiter's listed airports were given
+on 2026-11-26.
+
+What did not scale was asking for every airport at start: the server fetched each listed airport's layout from the
+public Overpass server at once and every week, one query after another. A catalog airport's layout is now asked for
+the first time someone opens it, then kept on the disk for a week as before; the airport is built again when it
+arrives, since the layout can carry the tower position, and the page picks it up as it already did. The layouts kept
+in memory are capped at the 64 most recently used. The rest costs little: polling, the METAR and camera searches
+were already on demand, and an airport nobody watches has no timers. With 918 airports the server was up in 0.7 s,
+`/api/airports` was 206 KB and answered in 3 ms, and Minneapolis, opened from the catalog, showed 41 aircraft.
+
+The search runs in the browser over that list: by ICAO or IATA code, the start of a word of the name or the city,
+the state, and from three letters a part of a word; every word typed has to fit. Listed airports come first among
+equal matches, then large before medium. The home page shows the listed airports and, with more than eight in all,
+a search box; Enter opens the best match. The switcher in the top bar became a combobox that offers the listed
+airports and searches the rest; its list is drawn outside the top bar, which scrolls sideways on a phone and would
+cut it off. A list of 16,000 small airports would be several megabytes for every page and want a search on the
+server; that was not built.
+
+/metrics lists an airport only when it is listed, watched or polling, so the catalog does not add thousands of
+lines; /healthz gives the listed airports and how many the catalog adds. Cameras and radio stations still belong to
+listed airports, and the admin page offers only those.

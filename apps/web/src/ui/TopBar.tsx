@@ -1,6 +1,7 @@
 import type { AirportSummary } from '@towercab/shared';
 import type { SceneMode } from '../scene/SceneController';
 import type { ViewPreset } from '../scene/views';
+import { AirportPicker } from './AirportPicker';
 
 interface Props {
   icao: string;
@@ -36,20 +37,7 @@ export function TopBar(props: Props) {
         TowerCab
       </a>
 
-      <label className="field">
-        <span className="visually-hidden">Airport</span>
-        <select
-          value={props.icao}
-          onChange={(e) => props.onAirport(e.target.value)}
-          data-testid="airport-switcher"
-        >
-          {props.airports.map((a) => (
-            <option key={a.icao} value={a.icao} disabled={!a.available}>
-              {a.icao} · {a.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      <AirportPicker icao={props.icao} airports={props.airports} onAirport={props.onAirport} />
 
       <fieldset className="segmented" aria-label="Base map">
         <button

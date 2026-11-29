@@ -22,7 +22,25 @@ export interface AirportRecord {
   municipality: string | null;
   /** ISO 3166 code, e.g. `US`. */
   country: string | null;
+  /** Three-letter IATA code, e.g. `ORD`, when it has one. */
+  iata: string | null;
+  /** The part of the country, e.g. `IN` for `US-IN`. */
+  region: string | null;
 }
+
+/** The kinds of airport OurAirports lists that the catalog can include. */
+export const CATALOG_TYPES = ['large_airport', 'medium_airport', 'small_airport'] as const;
+export type CatalogType = (typeof CATALOG_TYPES)[number];
+
+/** Which airports the catalog takes from OurAirports. */
+export interface CatalogFilter {
+  /** ISO 3166 codes, upper case. */
+  countries: readonly string[];
+  types: readonly CatalogType[];
+}
+
+/** What an airport is called on this server: four letters or digits at most, as in the config file. */
+const CODE = /^[A-Z0-9]{3,4}$/;
 
 /**
  * Minimal RFC 4180 reader: quoted fields may contain commas, doubled quotes and line breaks.
@@ -103,48 +121,93 @@ const number = (v: string | undefined): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
+const AIRPORT_COLUMNS = [
+  'ident',
+  'type',
+  'name',
+  'latitude_deg',
+  'longitude_deg',
+  'elevation_ft',
+  'municipality',
+  'iso_country',
+  'iso_region',
+  'icao_code',
+  'iata_code',
+  'gps_code',
+];
+
+/** Calls `onRow` with every airport row that has a position, as a record and its own codes. */
+function eachAirport(
+  csv: string,
+  onRow: (record: AirportRecord, codes: { icao: string; gps: string }) => void,
+): void {
+  let col: Record<string, number> | null = null;
+  parseCsv(csv, (row) => {
+    if (!col) {
+      col = columnIndex(row, AIRPORT_COLUMNS);
+      return true;
+    }
+    const cell = (name: string) => row[(col as Record<string, number>)[name] as number];
+    const lat = number(cell('latitude_deg'));
+    const lon = number(cell('longitude_deg'));
+    if (lat == null || lon == null) return true;
+    const ident = (cell('ident') ?? '').trim().toUpperCase();
+    const country = cell('iso_country')?.trim() || null;
+    const region = cell('iso_region')?.trim() ?? '';
+    onRow(
+      {
+        ident,
+        type: cell('type') ?? '',
+        name: cell('name') ?? ident,
+        lat,
+        lon,
+        elevationFt: number(cell('elevation_ft')),
+        municipality: cell('municipality')?.trim() || null,
+        country,
+        iata: cell('iata_code')?.trim().toUpperCase() || null,
+        region:
+          (country && region.startsWith(`${country}-`) ? region.slice(country.length + 1) : region) || null,
+      },
+      {
+        icao: (cell('icao_code') ?? '').trim().toUpperCase(),
+        gps: (cell('gps_code') ?? '').trim().toUpperCase(),
+      },
+    );
+    return true;
+  });
+}
+
 /** Finds the requested airports. An airport matches on `ident`, `gps_code` or `icao_code`. */
 export function findAirports(csv: string, icaos: Iterable<string>): Map<string, AirportRecord> {
   const wanted = new Set([...icaos].map((s) => s.toUpperCase()));
   const found = new Map<string, AirportRecord>();
-  let col: Record<string, number> | null = null;
-  parseCsv(csv, (row) => {
-    if (!col) {
-      col = columnIndex(row, [
-        'ident',
-        'type',
-        'name',
-        'latitude_deg',
-        'longitude_deg',
-        'elevation_ft',
-        'municipality',
-        'iso_country',
-        'icao_code',
-        'gps_code',
-      ]);
-      return true;
-    }
-    const cell = (name: string) => row[(col as Record<string, number>)[name] as number];
-    const ident = (cell('ident') ?? '').toUpperCase();
-    const keys = [ident, (cell('gps_code') ?? '').toUpperCase(), (cell('icao_code') ?? '').toUpperCase()];
-    const match = keys.find((k) => k !== '' && wanted.has(k));
-    if (!match) return true;
-    const lat = number(cell('latitude_deg'));
-    const lon = number(cell('longitude_deg'));
-    if (lat == null || lon == null) return true;
+  eachAirport(csv, (record, codes) => {
+    const match = [record.ident, codes.gps, codes.icao].find((k) => k !== '' && wanted.has(k));
+    if (!match) return;
     // A row whose own ident is the code beats one that merely lists it as a GPS code.
-    if (found.has(match) && ident !== match) return true;
-    found.set(match, {
-      ident,
-      type: cell('type') ?? '',
-      name: cell('name') ?? match,
-      lat,
-      lon,
-      elevationFt: number(cell('elevation_ft')),
-      municipality: cell('municipality')?.trim() || null,
-      country: cell('iso_country')?.trim() || null,
-    });
-    return true;
+    if (found.has(match) && record.ident !== match) return;
+    found.set(match, record);
+  });
+  return found;
+}
+
+/**
+ * Every airport of the given kinds in the given countries, by the code it goes by: its ICAO code, else its GPS
+ * code, else OurAirports' own ident. Those are usually the same; where they differ, the ICAO code is the one
+ * the data services and the weather reports use. Airports whose code could not be typed into the config file
+ * are left out.
+ */
+export function findCatalog(csv: string, filter: CatalogFilter): Map<string, AirportRecord> {
+  const countries = new Set(filter.countries);
+  const types = new Set<string>(filter.types);
+  const found = new Map<string, AirportRecord>();
+  if (countries.size === 0 || types.size === 0) return found;
+  eachAirport(csv, (record, codes) => {
+    if (!record.country || !countries.has(record.country) || !types.has(record.type)) return;
+    const code = codes.icao || codes.gps || record.ident;
+    if (!CODE.test(code)) return;
+    if (found.has(code) && record.ident !== code) return;
+    found.set(code, record);
   });
   return found;
 }
@@ -224,6 +287,13 @@ export function findRunways(csv: string, idents: Iterable<string>): Map<string, 
   return found;
 }
 
+export interface AirportLookupResult {
+  airports: Map<string, AirportRecord>;
+  runways: Map<string, Runway[]>;
+  /** Codes of the airports the catalog added, besides those asked for. */
+  catalog: string[];
+}
+
 export interface OurAirportsOptions {
   dataDir: string;
   userAgent: string;
@@ -253,22 +323,34 @@ export class OurAirportsStore {
     this.fetchImpl = options.fetchImpl ?? (globalThis.fetch as FetchLike);
   }
 
-  /** Looks the airports up, downloading the data first if there is no cached copy. */
-  async lookup(
-    icaos: string[],
-  ): Promise<{ airports: Map<string, AirportRecord>; runways: Map<string, Runway[]> }> {
+  /**
+   * Looks the airports up, downloading the data first if there is no cached copy. With a catalog filter, every
+   * airport it selects is looked up too: `catalog` lists their codes, in the order of the file, without the
+   * airports that were asked for by name.
+   */
+  async lookup(icaos: string[], catalog?: CatalogFilter): Promise<AirportLookupResult> {
     if (!(await this.hasFiles())) await this.refresh();
     else if (await this.isStale()) void this.refresh();
 
-    const empty = { airports: new Map<string, AirportRecord>(), runways: new Map<string, Runway[]>() };
-    if (!(await this.hasFiles())) return empty;
-    const airports = findAirports(await readFile(join(this.dir, 'airports.csv'), 'utf8'), icaos);
+    const result: AirportLookupResult = { airports: new Map(), runways: new Map(), catalog: [] };
+    if (!(await this.hasFiles())) return result;
+    const csv = await readFile(join(this.dir, 'airports.csv'), 'utf8');
+    const airports = findAirports(csv, icaos);
     const byIdent = new Map<string, string>();
     for (const [icao, record] of airports) byIdent.set(record.ident, icao);
+    if (catalog) {
+      for (const [code, record] of findCatalog(csv, catalog)) {
+        // An airport in the config file may go by another of its codes; it is the same airport.
+        if (airports.has(code) || byIdent.has(record.ident)) continue;
+        airports.set(code, record);
+        byIdent.set(record.ident, code);
+        result.catalog.push(code);
+      }
+    }
     const runwaysByIdent = findRunways(await readFile(join(this.dir, 'runways.csv'), 'utf8'), byIdent.keys());
-    const runways = new Map<string, Runway[]>();
-    for (const [ident, list] of runwaysByIdent) runways.set(byIdent.get(ident) as string, list);
-    return { airports, runways };
+    for (const [ident, list] of runwaysByIdent) result.runways.set(byIdent.get(ident) as string, list);
+    result.airports = airports;
+    return result;
   }
 
   /** True when the cached copy is more than a week old. */

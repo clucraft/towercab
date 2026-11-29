@@ -60,7 +60,9 @@ airports:
 
 The point of the scene is the traffic at the field: the pattern, arrivals, departures and the ground. A radius
 of 6 to 10 NM and a ceiling of 5,000 to 8,000 ft keeps it to that. A larger area means more aircraft to draw
-and, with the public data sources, nothing gained on the ground.
+and, with the public data sources, nothing gained on the ground. With 25 NM and 18,000 ft (what the catalog
+uses unless told otherwise) you also see arrivals being lined up and departures climbing out; aircraft on the
+ground at other airports inside the radius are shown too. The server asks the data sources as often either way.
 
 ### The tower
 
@@ -141,6 +143,46 @@ Public ADS-B services see little on the ground: their receivers are rarely close
 aircraft on the taxiways. If aircraft appear only once airborne, that is why, and the answer is
 [your own receiver](RECEIVER.md) near the field. An aircraft that is heard on the taxiways only now and then stays where
 it was last drawn for up to a minute instead of fading out.
+
+## Every airport of a country
+
+Instead of listing airports one by one, the catalog makes every airport of some kinds in some countries
+available:
+
+```yaml
+catalog:
+  countries: [US]
+  types: [large_airport, medium_airport] # the default
+  radiusNm: 25 # for the airports the catalog adds (default 25)
+  ceilingFtAgl: 18000 # (default 18000)
+```
+
+The kinds are OurAirports' own. In its file of 2026-11-24 the United States had 95 large and 822 medium airports,
+917 in all, and 15,214 small ones (`small_airport`), most of them private strips. Heliports, seaplane bases and
+closed airports are never included. Each airport goes by its ICAO code, else its GPS code: Palm Beach, renamed in
+2026, is `KDJT`, though OurAirports still files it as `KPBI`. The few whose code is not three or four letters or
+digits are left out.
+
+The airports listed under `airports` stay as they are, come first, and are what the home page shows. The others
+are found with the search, there and in the top bar's switcher: by ICAO or IATA code, by a word of the name or the
+city, and by state (`springfield il`). An airport that is listed is the same airport with the settings it is listed
+with, so list one to give it a tower, radio stations or cameras.
+
+What an airport from the catalog has: its runways and reference point from OurAirports, the METAR, the links, live
+traffic as for any other, and the layout from OpenStreetMap, asked for the first time someone opens the airport
+rather than at start (the public Overpass server is not to be asked for hundreds at once). Until it arrives,
+Schematic shows the runways only, and the page picks the layout up on its own. A tower mapped in OpenStreetMap
+gives it the Tower cab view, marked approximate; otherwise there is none, as without a `tower` here. It has no
+radio stations and no cameras. The admin page offers only listed airports.
+
+What it costs: nothing until someone opens one. The server keeps a few small records per airport, starts as quickly
+(0.7 s with 918 airports on a desktop), and keeps the 64 most recently used layouts in memory, the rest on the disk.
+`/api/airports` grows to about 200 KB for the 918, sent once per page. The search runs in the browser, which is
+quick with a thousand airports; with `small_airport` the list would be some 16,000 long and several megabytes,
+which this is not built for.
+
+The limit that counts is how many airports are open at the same moment: adsb.fi takes one request a second from
+this server for all of them together ([Several airports](#several-airports)).
 
 ## Removing an airport
 

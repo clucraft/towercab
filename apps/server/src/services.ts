@@ -106,11 +106,11 @@ export async function createServices(options: CreateServicesOptions): Promise<Se
   });
 
   airports.on('change', () => live.sync());
-  await airports.load(config.current.airports);
+  await airports.load(config.current.airports, config.current.catalog);
 
   const onConfigChange = (next: AppConfig) => {
     providers.rebuild(next);
-    void airports.load(next.airports);
+    void airports.load(next.airports, next.catalog);
   };
   config.on('change', onConfigChange);
 

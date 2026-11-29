@@ -6,7 +6,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildAirportInfo, defaultLinks } from '../src/reference/airportService';
 import { geoidUndulationM } from '../src/reference/geoid';
 import { MetarService, parseMetar } from '../src/reference/metar';
-import { findAirports, findRunways, OurAirportsStore, parseCsv } from '../src/reference/ourairports';
+import {
+  findAirports,
+  findCatalog,
+  findRunways,
+  OurAirportsStore,
+  parseCsv,
+} from '../src/reference/ourairports';
 import {
   assembleRings,
   buildOverpassQuery,
@@ -128,6 +134,42 @@ describe('OurAirports', () => {
     expect(findRunways(runwaysCsv, ['00A']).get('00A')).toBeUndefined();
   });
 
+  describe('catalog', () => {
+    const header = airportsCsv.split('\n')[0];
+    const row = (ident: string, type: string, country: string, region: string, icao: string, gps: string) =>
+      `1,"${ident}","${type}","${ident} Field",40,-86,600,"NA","${country}","${region}","Town","yes","${icao}","","${gps}","",,,`;
+    const US = { countries: ['US'], types: ['large_airport', 'medium_airport'] } as const;
+
+    it('takes the large and medium airports of a country, with their IATA code and state', () => {
+      const found = findCatalog(airportsCsv, US);
+      expect([...found.keys()]).toEqual(['KIND', 'KLAF', 'KORD']);
+      expect(found.get('KORD')).toMatchObject({
+        iata: 'ORD',
+        region: 'IL',
+        type: 'large_airport',
+        country: 'US',
+      });
+      expect(findCatalog(airportsCsv, { countries: ['CA'], types: US.types }).size).toBe(0);
+      expect(findCatalog(airportsCsv, { countries: [], types: US.types }).size).toBe(0);
+    });
+
+    it('goes by the ICAO code, then the GPS code, and leaves out codes nobody could type in', () => {
+      const csv = [
+        header,
+        // Palm Beach was renamed in 2026: OurAirports keeps its old ident, and the ICAO code is the new one.
+        row('KPBI', 'large_airport', 'US', 'US-FL', 'KDJT', 'KDJT'),
+        row('KI39', 'medium_airport', 'US', 'US-KY', '', 'KRGA'),
+        row('US-0042', 'medium_airport', 'US', 'US-TX', '', ''),
+        row('KXYZ', 'small_airport', 'US', 'US-OH', 'KXYZ', 'KXYZ'),
+        row('CYYZ', 'large_airport', 'CA', 'CA-ON', 'CYYZ', 'CYYZ'),
+      ].join('\n');
+      const found = findCatalog(csv, US);
+      expect([...found.keys()]).toEqual(['KDJT', 'KRGA']);
+      expect(found.get('KDJT')).toMatchObject({ ident: 'KPBI', region: 'FL' });
+      expect([...findCatalog(csv, { countries: ['US'], types: ['small_airport'] }).keys()]).toEqual(['KXYZ']);
+    });
+  });
+
   describe('store', () => {
     let dir: string;
     beforeEach(async () => {
@@ -149,6 +191,24 @@ describe('OurAirports', () => {
       const again = await store.lookup(['KLAF']);
       expect(again.airports.get('KLAF')?.elevationFt).toBe(606);
       expect(fetchImpl.calls).toHaveLength(2);
+    });
+
+    it('adds the catalog to the airports asked for, once each, with their runways', async () => {
+      const store = new OurAirportsStore({
+        dataDir: dir,
+        userAgent: UA,
+        fetchImpl: fakeFetch(upstreamRoutes()),
+      });
+      const found = await store.lookup(['KLAF'], {
+        countries: ['US'],
+        types: ['large_airport', 'medium_airport'],
+      });
+      expect(found.catalog).toEqual(['KIND', 'KORD']);
+      expect([...found.airports.keys()].sort()).toEqual(['KIND', 'KLAF', 'KORD']);
+      expect(found.runways.get('KORD')).toHaveLength(11);
+      expect(found.runways.get('KLAF')).toHaveLength(2);
+      // Without a catalog, nothing is added.
+      expect((await store.lookup(['KLAF'])).catalog).toEqual([]);
     });
 
     it('refreshes a week-old copy with If-None-Match and keeps it on 304', async () => {
@@ -531,6 +591,24 @@ describe('Overpass layout', () => {
       expect((await store.get('KLAF'))?.features.length).toBeGreaterThan(70);
       expect(fetchImpl.calls).toHaveLength(1);
     });
+
+    it('peeks without asking anyone, and keeps only the most recently used layouts in memory', async () => {
+      const fetchImpl = fakeFetch(upstreamRoutes());
+      const warm = new LayoutStore({ dataDir: dir, userAgent: UA, fetchImpl });
+      await warm.refresh('KLAF');
+      await warm.refresh('KIND');
+
+      const store = new LayoutStore({ dataDir: dir, userAgent: UA, fetchImpl, maxInMemory: 1 });
+      expect(store.peek('KLAF')).toBeNull();
+      const klaf = await store.get('KLAF');
+      expect(store.peek('KLAF')).toBe(klaf);
+      await store.get('KIND');
+      expect(store.peek('KLAF')).toBeNull();
+      expect(store.peek('KIND')).not.toBeNull();
+      // Read from the disk again, not fetched.
+      expect((await store.get('KLAF'))?.features.length).toBe(klaf?.features.length);
+      expect(fetchImpl.calls).toHaveLength(2);
+    });
   });
 });
 
@@ -572,6 +650,8 @@ describe('buildAirportInfo', () => {
     elevationFt: 606,
     municipality: 'West Lafayette',
     country: 'US',
+    iata: 'LAF',
+    region: 'IN',
   };
   const entry = (extra: object = {}) =>
     AirportEntrySchema.parse({ icao: 'KLAF', defaultView: 'tower', ...extra });
@@ -591,6 +671,10 @@ describe('buildAirportInfo', () => {
       timezone: 'America/Indiana/Indianapolis',
       tower: null,
       available: true,
+      featured: true,
+      iata: 'LAF',
+      region: 'IN',
+      size: 'medium',
       sources: { airport: 'ourairports', layout: null, layoutFetchedAt: null },
     });
     // 606 ft is 184.7 m above sea level; the ellipsoid is about 34 m higher than the geoid here.
@@ -648,6 +732,9 @@ describe('buildAirportInfo', () => {
       sources: { airport: 'config' },
     });
     expect(buildAirportInfo(entry(), undefined, [], null)).toBeNull();
+    expect(
+      buildAirportInfo(entry({ lat: 40.4, lon: -86.9, elevationFt: 600 }), undefined, [], null),
+    ).toMatchObject({ iata: null, region: null, size: null });
   });
 
   it('takes the tower from OpenStreetMap when config has none, marked approximate, eye level below the roof', () => {

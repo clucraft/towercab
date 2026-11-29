@@ -36,7 +36,7 @@ export function registerCameraRoutes(app: FastifyInstance, services: Services): 
     '/api/cameras/:icao',
     async (request, reply): Promise<CamerasResponse> => {
       const parsed = IcaoSchema.safeParse(request.params.icao);
-      if (!parsed.success || !airports.isConfigured(parsed.data)) {
+      if (!parsed.success || !airports.has(parsed.data)) {
         return reply.code(404).send({
           error: 'unknown_airport',
           message: `${request.params.icao} is not a configured airport`,

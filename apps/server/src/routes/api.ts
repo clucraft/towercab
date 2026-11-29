@@ -39,7 +39,7 @@ export function registerApiRoutes(app: FastifyInstance, services: Services): voi
   /** Resolves the `:icao` parameter to a configured airport code, or answers 404 and returns null. */
   const airportParam = (raw: string, reply: FastifyReply): string | null => {
     const parsed = IcaoSchema.safeParse(raw);
-    if (!parsed.success || !airports.isConfigured(parsed.data)) {
+    if (!parsed.success || !airports.has(parsed.data)) {
       void reply.code(404).send({ error: 'unknown_airport', message: `${raw} is not a configured airport` });
       return null;
     }

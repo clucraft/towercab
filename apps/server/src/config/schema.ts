@@ -7,6 +7,7 @@ import {
 } from '@towercab/shared';
 import { z } from 'zod';
 import { type HostRule, matchRule, parseHostRule } from '../cameras/allowlist';
+import { CATALOG_TYPES } from '../reference/ourairports';
 
 const priority = z.number().int().min(0).max(99);
 
@@ -92,9 +93,35 @@ export const SecretsSchema = z
   .prefault({});
 export type Secrets = z.infer<typeof SecretsSchema>;
 
+const CountrySchema = z
+  .string()
+  .trim()
+  .transform((s) => s.toUpperCase())
+  .pipe(z.string().regex(/^[A-Z]{2}$/, 'expected a two-letter country code such as US'));
+
+/**
+ * Airports that can be opened without being listed one by one: every airport of the given kinds in the given
+ * countries, from OurAirports. Off while `countries` is empty. A listed airport is the same airport with the
+ * settings it is listed with, and is shown first.
+ */
+export const CatalogSchema = z
+  .object({
+    countries: z.array(CountrySchema).default([]),
+    types: z
+      .array(z.enum(CATALOG_TYPES))
+      .min(1, 'name at least one kind of airport')
+      .default(['large_airport', 'medium_airport']),
+    /** Range and ceiling for every airport the catalog adds. A listed airport has its own. */
+    radiusNm: z.number().positive().max(40).default(25),
+    ceilingFtAgl: z.number().positive().max(60_000).default(18_000),
+  })
+  .prefault({});
+export type CatalogConfig = z.infer<typeof CatalogSchema>;
+
 export const ConfigFileSchema = z
   .object({
-    airports: z.array(AirportEntrySchema).min(1, 'configure at least one airport'),
+    airports: z.array(AirportEntrySchema).default([]),
+    catalog: CatalogSchema,
     providers: ProvidersSchema,
     polling: PollingSchema,
     cameras: z.array(CameraConfigSchema).default([]),
@@ -154,6 +181,13 @@ export const ConfigFileSchema = z
     secrets: SecretsSchema,
   })
   .superRefine((cfg, ctx) => {
+    if (cfg.airports.length === 0 && cfg.catalog.countries.length === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['airports'],
+        message: 'configure at least one airport, or the countries of the catalog',
+      });
+    }
     const seen = new Set<string>();
     cfg.airports.forEach((a, i) => {
       if (seen.has(a.icao)) {

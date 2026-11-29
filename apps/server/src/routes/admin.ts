@@ -62,7 +62,11 @@ export function registerAdminRoutes(app: FastifyInstance, services: Services): v
         const current = config.current;
         return {
           version: env.version,
-          airports: airports.list().map((a) => ({ icao: a.icao, name: a.name })),
+          // Cameras belong to airports listed in the config file; the catalog's are not offered here.
+          airports: airports
+            .list()
+            .filter((a) => a.featured)
+            .map((a) => ({ icao: a.icao, name: a.name })),
           discovery: {
             enabled: current.discovery.enabled,
             intervalHours: current.discovery.intervalHours,
@@ -88,9 +92,13 @@ export function registerAdminRoutes(app: FastifyInstance, services: Services): v
       admin.post<{ Params: { icao: string } }>('/discovery/:icao', async (request, reply) => {
         needStore();
         const icao = IcaoSchema.safeParse(request.params.icao);
-        const airport = icao.success ? airports.list().find((a) => a.icao === icao.data) : undefined;
+        const airport = icao.success
+          ? airports.list().find((a) => a.icao === icao.data && a.featured)
+          : undefined;
         if (!airport) {
-          return reply.code(404).send({ error: 'unknown_airport', message: 'Not a configured airport' });
+          return reply
+            .code(404)
+            .send({ error: 'unknown_airport', message: 'Not an airport listed in the config file' });
         }
         if (!discovery)
           return reply.code(503).send({ error: 'unavailable', message: 'Discovery is unavailable.' });

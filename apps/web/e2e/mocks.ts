@@ -190,12 +190,46 @@ export function aircraft(at: number, step: number) {
   ];
 }
 
+/** One row of `/api/airports`. */
+export function summary(
+  icao: string,
+  name: string,
+  city: string,
+  region: string,
+  extra: { featured?: boolean; iata?: string | null; size?: string; available?: boolean } = {},
+) {
+  return {
+    icao,
+    name,
+    city,
+    lat: 40,
+    lon: -87,
+    elevationFt: 600,
+    defaultView: 'overhead',
+    available: true,
+    featured: false,
+    iata: icao.slice(1),
+    region,
+    size: 'medium',
+    ...extra,
+  };
+}
+
+export const KLAF_SUMMARY = {
+  ...summary('KLAF', AIRPORT.name, AIRPORT.city, 'IN', { featured: true }),
+  lat: AIRPORT.lat,
+  lon: AIRPORT.lon,
+  elevationFt: 606,
+};
+
 export async function mockBackend(
   page: Page,
   options: {
     features?: Partial<(typeof CLIENT_CONFIG)['features']>;
     /** Changes to what the server says about KLAF. */
     airport?: Partial<typeof AIRPORT>;
+    /** What `/api/airports` lists. KLAF alone by default. */
+    airports?: ReturnType<typeof summary>[];
     /** What each one-second update carries. The default moves the three aircraft along. */
     delta?: (at: number, step: number) => { upserts: unknown[]; removed: string[] };
   } = {},
@@ -206,22 +240,7 @@ export async function mockBackend(
       json: { ...CLIENT_CONFIG, features: { ...CLIENT_CONFIG.features, ...options.features } },
     }),
   );
-  await page.route('**/api/airports', (route) =>
-    route.fulfill({
-      json: [
-        {
-          icao: 'KLAF',
-          name: AIRPORT.name,
-          city: AIRPORT.city,
-          lat: AIRPORT.lat,
-          lon: AIRPORT.lon,
-          elevationFt: 606,
-          defaultView: 'overhead',
-          available: true,
-        },
-      ],
-    }),
-  );
+  await page.route('**/api/airports', (route) => route.fulfill({ json: options.airports ?? [KLAF_SUMMARY] }));
   await page.route('**/api/airports/KLAF', (route) =>
     route.fulfill({ json: { ...AIRPORT, ...options.airport } }),
   );

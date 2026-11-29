@@ -37,6 +37,23 @@ describe('parseConfig', () => {
     expect(config.providers.airplaneslive).toMatchObject({ enabled: false, priority: 3 });
     expect(config.providers.adsbfi.priority).toBe(1);
     expect(config.proxy.allowlist).toEqual([]);
+    expect(config.catalog).toEqual({
+      countries: [],
+      types: ['large_airport', 'medium_airport'],
+      radiusNm: 25,
+      ceilingFtAgl: 18_000,
+    });
+  });
+
+  it('reads the catalog: country codes in any case, known kinds of airport only', () => {
+    const config = parseConfig(
+      'catalog:\n  countries: [us, " pr "]\n  types: [large_airport]\n  radiusNm: 15\n',
+    );
+    expect(config.catalog).toMatchObject({ countries: ['US', 'PR'], types: ['large_airport'], radiusNm: 15 });
+    expect(config.airports).toEqual([]);
+    expect(() => parseConfig('catalog:\n  countries: [USA]\n')).toThrow(/two-letter country code/);
+    expect(() => parseConfig('catalog:\n  countries: [US]\n  types: [heliport]\n')).toThrow(ConfigError);
+    expect(() => parseConfig('catalog:\n  countries: [US]\n  types: []\n')).toThrow(/at least one kind/);
   });
 
   it('rejects an empty airport list, duplicates and bad YAML with readable errors', () => {
