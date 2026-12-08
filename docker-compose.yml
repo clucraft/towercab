@@ -34,7 +34,7 @@ services:
   #   docker compose --profile cameras up -d
   # and in TowerCab's config.yaml:  go2rtc: { url: "http://go2rtc:1984" }
   go2rtc:
-    image: alexxit/go2rtc:1.9.15
+    image: alexxit/go2rtc:1.10.0
     container_name: towercab-go2rtc
     profiles: ["cameras"]
     restart: unless-stopped
